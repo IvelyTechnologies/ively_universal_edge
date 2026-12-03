@@ -4,6 +4,7 @@
 # and legacy camera summary for backward compatibility.
 
 import asyncio
+import inspect
 import json
 import os
 import time
@@ -142,8 +143,16 @@ async def _heartbeat(ws):
 async def run():
     while True:
         try:
+            # Provisioning already stores TOKEN in the agent environment.
+            # Support both the new and legacy websockets client APIs.
+            token = (os.getenv("TOKEN") or "").strip()
+            options = {}
+            if token:
+                header_arg = ("additional_headers" if "additional_headers" in
+                              inspect.signature(websockets.connect).parameters else "extra_headers")
+                options[header_arg] = {"X-Edge-Token": token}
             async with websockets.connect(
-                f"wss://{CLOUD_URL}/ws/{DEVICE}"
+                f"wss://{CLOUD_URL}/ws/{DEVICE}", **options
             ) as ws:
                 asyncio.create_task(_heartbeat(ws))
                 while True:
