@@ -1,6 +1,7 @@
 # WebSocket command handler — dispatch cloud commands (OTA, WireGuard, diagnostics, etc.)
 
 import json
+import os
 import subprocess
 from urllib.parse import urlsplit, urlunsplit
 
@@ -56,6 +57,17 @@ def _mask_rtsp_url(url: str) -> str:
         return urlunsplit((parts.scheme, f"***:***@{host}", parts.path, parts.query, parts.fragment))
     except Exception:
         return url
+
+
+def _diagnostic_args(name):
+    args = DIAGNOSTIC_COMMANDS.get(name)
+    if name == "mediamtx_paths":
+        netrc = os.environ.get("IVELY_MEDIAMTX_API_NETRC")
+        if netrc:
+            # Keep the secret in a private file and connect only to the local control API.
+            return ["curl", "-q", "--noproxy", "*", "--netrc", "--netrc-file", netrc,
+                    "--fail", "--silent", "--show-error", args[-1]]
+    return args
 
 
 def _run_rtsp_source_probe(timeout: int = 15) -> dict:
@@ -131,7 +143,7 @@ def _run_safe_command(name: str, timeout: int = 15) -> dict:
     if name == "rtsp_source_probe":
         return _run_rtsp_source_probe(timeout=timeout)
 
-    args = DIAGNOSTIC_COMMANDS.get(name)
+    args = _diagnostic_args(name)
     if args is None:
         return {"command": name, "error": f"Unknown diagnostic command: {name}"}
     try:
