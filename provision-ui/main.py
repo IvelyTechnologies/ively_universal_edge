@@ -61,6 +61,20 @@ def _safe_unified_sources(config: dict) -> list[dict]:
     return sources
 
 
+def _saved_nvr_paths() -> list[str]:
+    from agent.config import stream_path_name
+
+    try:
+        cameras = json.loads((AGENT_DIR / "cams.json").read_text(encoding="utf-8"))
+        count = sum(
+            len(camera.get("selected_channels") or range(int(camera.get("channels", 1))))
+            for camera in cameras
+        )
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+    return [stream_path_name(index) for index in range(1, count + 1)]
+
+
 def _unified_sources_html() -> str:
     return f"""
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -77,17 +91,17 @@ def _unified_sources_html() -> str:
 <div class="row" id="pathRow"><div class="field"><label>Published path</label><input id="path" required placeholder="customer_dvr_ch1_low"></div><div class="field" id="channelField"><label>DVR channel number</label><input id="channel" type="number" min="1" value="1"></div></div>
 <div id="dvrFields"><div class="row"><div class="field"><label>DVR IP / host</label><input id="host" placeholder="192.168.1.6"></div><div class="field"><label>RTSP port</label><input id="port" type="number" min="1" value="554"></div></div><div class="row"><div class="field"><label>DVR username</label><input id="username" autocomplete="username"></div><div class="field"><label>DVR password <span class="optional">(leave blank when editing)</span></label><input id="password" type="password" autocomplete="new-password"></div></div></div>
 <div id="rtspFields" style="display:none"><div class="field"><label>RTSP URL</label><input id="url" placeholder="rtsp://user:password@camera:554/path"></div></div>
-<div id="nvrFields" style="display:none"><p class="small">Uses cameras selected by the normal NVR discovery page. Edit those with Rediscover Cameras.</p></div>
+<div id="nvrFields" style="display:none"><p class="small" id="nvrCameraPaths"></p><p class="small">To change the selection, use Rediscover Cameras on the <a href="/">device page</a>.</p></div>
 <div class="row"><div class="field"><label>Width</label><input id="width" type="number" value="640"></div><div class="field"><label>Height</label><input id="height" type="number" value="360"></div><div class="field"><label>FPS</label><input id="fps" type="number" value="15"></div><div class="field"><label>Bitrate</label><input id="bitrate" value="768k"></div></div>
 <button class="btn" type="submit">Save Source</button></form><p id="message" class="field-hint"></p></div>
 <div class="card" style="margin-top:1rem"><h2>Apply</h2><p class="small">Apply starts or reloads only camera publishers. MediaMTX is restarted once only when the camera path list changed; normal network recovery never restarts it.</p><button id="apply" class="btn">Apply Saved Sources</button><p id="applyMessage" class="field-hint"></p></div>
 </main><script>
 const $=id=>document.getElementById(id); let current=[];
-function typeFields(){{let t=$('type').value;let nvr=t==='nvr';$('dvrFields').style.display=t==='dvr'?'block':'none';$('rtspFields').style.display=t==='rtsp'?'block':'none';$('nvrFields').style.display=nvr?'block':'none';$('sourceIdField').style.display=nvr?'none':'block';$('pathRow').style.display=nvr?'none':'grid';$('channelField').style.display=t==='dvr'?'block':'none';}}
+function typeFields(){{let t=$('type').value;let nvr=t==='nvr';$('id').required=!nvr;$('path').required=!nvr;$('dvrFields').style.display=t==='dvr'?'block':'none';$('rtspFields').style.display=t==='rtsp'?'block':'none';$('nvrFields').style.display=nvr?'block':'none';$('sourceIdField').style.display=nvr?'none':'block';$('pathRow').style.display=nvr?'none':'grid';$('channelField').style.display=t==='dvr'?'block':'none';}}
 function esc(v){{const d=document.createElement('div');d.textContent=v??'';return d.innerHTML;}}
 function reset(){{$('sourceForm').reset();$('original_id').value='';$('type').value='dvr';$('channel').value=1;$('port').value=554;$('width').value=640;$('height').value=360;$('fps').value=15;$('bitrate').value='768k';typeFields();}}
 function edit(id){{const s=current.find(x=>x.id===id);if(!s)return;reset();$('original_id').value=id;$('id').value=s.id;$('path').value=s.path;$('type').value=s.type;$('width').value=s.media?.width||640;$('height').value=s.media?.height||360;$('fps').value=s.media?.fps||15;$('bitrate').value=s.media?.bitrate||'768k'; if(s.type==='dvr'){{$('channel').value=s.channel||1;$('host').value=s.dvr?.host||'';$('port').value=s.dvr?.port||554;}} if(s.type==='rtsp')$('url').value=s.url||'';typeFields();window.scrollTo({{top:document.body.scrollHeight,behavior:'smooth'}});}}
-async function load(){{let r=await fetch('/api/unified/sources');let j=await r.json();if(!r.ok)throw Error(j.detail||'Unable to load sources');current=j.sources||[];$('sources').innerHTML=current.length?current.map(s=>`<div class="source"><b>${{esc(s.id)}}</b><br><span class="small">${{esc(s.type)}} | ${{esc(s.path)}} | ${{esc(s.dvr?.host||s.url||'NVR selected cameras')}}</span><br><button class="link-toggle" onclick="edit('${{esc(s.id)}}')">Edit</button> <button class="link-toggle" onclick="testSource('${{esc(s.id)}}')">Test</button> <button class="link-toggle" onclick="removeSource('${{esc(s.id)}}')">Delete</button></div>`).join(''):'No saved source yet.';}}
+async function load(){{let r=await fetch('/api/unified/sources');let j=await r.json();if(!r.ok)throw Error(j.detail||'Unable to load sources');current=j.sources||[];const nvrPaths=j.nvr_paths||[];$('nvrCameraPaths').textContent=nvrPaths.length?nvrPaths.join(', '):'No NVR cameras selected yet.';$('sources').innerHTML=current.length?current.map(s=>`<div class="source"><b>${{esc(s.id)}}</b><br><span class="small">${{esc(s.type)}} | ${{esc(s.path)}} | ${{esc(s.dvr?.host||s.url||'NVR selected cameras')}}</span><br><button class="link-toggle" onclick="edit('${{esc(s.id)}}')">Edit</button> <button class="link-toggle" onclick="testSource('${{esc(s.id)}}')">Test</button> <button class="link-toggle" onclick="removeSource('${{esc(s.id)}}')">Delete</button></div>`).join(''):'No saved source yet.';}}
 async function removeSource(id){{if(!confirm('Delete '+id+'?'))return;let r=await fetch('/api/unified/sources/'+encodeURIComponent(id),{{method:'DELETE'}});let j=await r.json();if(!r.ok)alert(j.detail||'Delete failed');await load();}}
 async function testSource(id){{let r=await fetch('/api/unified/sources/'+encodeURIComponent(id)+'/test',{{method:'POST'}});let j=await r.json();alert(r.ok?`Test OK: ${{j.codec||'video stream found'}} (${{j.width||'?'}}x${{j.height||'?'}})`:(j.detail||'Test failed'));}}
 $('type').onchange=typeFields;$('sourceForm').onsubmit=async e=>{{e.preventDefault();let type=$('type').value;let source=type==='nvr'?{{id:'nvr-cameras',type:'nvr',path:'nvr-cameras',legacy_cameras:true}}:{{id:$('id').value.trim(),type,path:$('path').value.trim(),media:{{width:+$('width').value,height:+$('height').value,fps:+$('fps').value,bitrate:$('bitrate').value}}}};if(type==='dvr'){{source.channel=+$('channel').value;source.dvr={{host:$('host').value.trim(),port:+$('port').value,username:$('username').value,password:$('password').value}};}}if(type==='rtsp')source.url=$('url').value.trim();let r=await fetch('/api/unified/sources',{{method:'PUT',headers:{{'content-type':'application/json'}},body:JSON.stringify({{source,original_id:$('original_id').value}})}});let j=await r.json();$('message').textContent=r.ok?'Saved. Click Apply Saved Sources.':(j.detail||'Save failed');if(r.ok){{reset();await load();}}}};
@@ -103,7 +117,7 @@ def unified_sources_page():
 
 @app.get("/api/unified/sources")
 def unified_sources_api():
-    return {"sources": _safe_unified_sources(_unified_config_or_empty())}
+    return {"sources": _safe_unified_sources(_unified_config_or_empty()), "nvr_paths": _saved_nvr_paths()}
 
 
 @app.put("/api/unified/sources")
@@ -1007,6 +1021,10 @@ def api_provision_customers():
             raise ValueError("customer_users response is not a JSON array")
         customers = _dedupe_customers(data)
         return JSONResponse({"customers": customers})
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 401:
+            raise HTTPException(status_code=502, detail="Cloud rejected the provisioning credentials. Check the provisioning token or use manual customer and site entry.") from exc
+        raise HTTPException(status_code=502, detail="Could not load customers from the cloud.") from exc
     except requests.RequestException as e:
         raise HTTPException(status_code=502, detail=str(e) or "upstream request failed")
     except (ValueError, TypeError, KeyError) as e:
@@ -1079,7 +1097,9 @@ def page():
 
 @app.get("/setup", response_class=HTMLResponse)
 def show_setup():
-    """Unconditionally show the setup form for re-setup."""
+    """Use the device page for an already provisioned installation."""
+    if _provisioned_info() is not None:
+        return RedirectResponse(url="/", status_code=303)
     return _setup_form_html()
 
 

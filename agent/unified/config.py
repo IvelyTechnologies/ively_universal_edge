@@ -90,11 +90,13 @@ def _validate_source(raw: dict[str, Any], defaults: dict[str, Any], index: int) 
         credential_id = _safe_path(dvr.get("credential_id"), f"sources[{index}].dvr.credential_id")
         if not host or not credential_id:
             raise SourceConfigError(f"sources[{index}].dvr requires host and credential_id")
+        channel = _positive_int(raw.get("channel", dvr.get("channel")), f"sources[{index}].channel")
+        result["channel"] = channel
         result["dvr"] = {
             "host": host,
             "port": _positive_int(dvr.get("port", 554), f"sources[{index}].dvr.port"),
             "credential_id": credential_id,
-            "channel": _positive_int(raw.get("channel"), f"sources[{index}].channel"),
+            "channel": channel,
             "url_templates": list(dvr.get("url_templates") or []),
         }
     elif source_type == "rtsp":
