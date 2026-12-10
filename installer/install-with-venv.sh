@@ -30,41 +30,92 @@ fi
 
 _banner "Ively SmartEye™ Unified Edge Installer (with venv)"
 
-apt update -y
-apt install -y curl git python3 python3-pip python3-venv ffmpeg jq avahi-daemon
-
-mkdir -p /opt/ively
-
-# Unified Edge is a separate product. Never silently replace an existing
-# NVR-only Edge installation during a migration.
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 EDGE_DIR="/opt/ively/edge"
-EDGE_REPOSITORY="${IVELY_UNIFIED_EDGE_REPOSITORY:-https://github.com/IvelyTechnologies/ively_universal_edge.git}"
-if [ -e "$EDGE_DIR" ]; then
-  if [ ! -d "$EDGE_DIR/.git" ]; then
-    echo "ERROR: $EDGE_DIR already exists but is not a Git checkout. Migration was not performed." >&2
+PYVENV="/opt/ively/venv/bin/python3"
+STAGED=""
+
+for item in agent/unified/runtime.py configs/unified_sources.sample.json installer/run-ively-agent.sh requirements.txt; do
+  if [ ! -f "$SOURCE_DIR/$item" ]; then
+    echo "Missing $item in $SOURCE_DIR. Run this installer from the extracted Universal Edge folder." >&2
     exit 2
   fi
-  CURRENT_REPOSITORY="$(git -C "$EDGE_DIR" remote get-url origin 2>/dev/null || true)"
-  if [ "$CURRENT_REPOSITORY" != "$EDGE_REPOSITORY" ]; then
-    echo "ERROR: Existing Edge installation is not Unified Edge. Migration was not performed." >&2
-    echo "Current repository: ${CURRENT_REPOSITORY:-unknown}" >&2
-    echo "Expected repository: $EDGE_REPOSITORY" >&2
-    echo "Back up and migrate during a maintenance window; do not overwrite a running NVR Edge." >&2
-    exit 2
-  fi
-  git -C "$EDGE_DIR" fetch origin
-  git -C "$EDGE_DIR" reset --hard origin/main
-else
-  git clone "$EDGE_REPOSITORY" "$EDGE_DIR"
+done
+
+if systemctl is-active --quiet analog-dvr-edge.service; then
+  echo "Analog DVR Edge is active. Complete the combined-site migration before running this installer." >&2
+  exit 2
 fi
 
-cd "$EDGE_DIR"
+if [ -e "$EDGE_DIR" ] && [ ! -f "$EDGE_DIR/agent/unified/runtime.py" ]; then
+  echo "Existing Edge is not Universal Edge. Back it up and migrate its sources before updating." >&2
+  exit 2
+fi
 
-# Create venv and install dependencies
+mkdir -p /opt/ively
+STAGED="$(mktemp -d /opt/ively/edge-staged.XXXXXX)"
+trap 'if [ -n "$STAGED" ] && [ -d "$STAGED" ]; then rm -rf -- "$STAGED"; fi' EXIT
+cp -R "$SOURCE_DIR"/{agent,configs,installer,provision-ui,services,requirements.txt} "$STAGED/"
+chmod 755 "$STAGED" "$STAGED/installer/run-ively-agent.sh"
+
+configure_setup_service() {
+  install -d /etc/systemd/system/ively-provision.service.d
+  cat > /etc/systemd/system/ively-provision.service.d/20-ively-local-settings.conf <<'EOF'
+[Service]
+EnvironmentFile=-/opt/ively/agent/provision.env
+EOF
+  systemctl daemon-reload
+  systemctl add-wants ively-agent.service ively-provision.service
+}
+
+if [ -d "$EDGE_DIR" ]; then
+  if [ ! -x "$PYVENV" ]; then
+    echo "Existing Edge virtualenv is missing at $PYVENV." >&2
+    exit 2
+  fi
+
+  # Install only if this update introduces missing or changed dependencies.
+  if ! cmp -s "$EDGE_DIR/requirements.txt" "$STAGED/requirements.txt"; then
+    "$PYVENV" -m pip install -r "$STAGED/requirements.txt"
+  fi
+  (
+    cd "$STAGED"
+    PYTHONPATH="$STAGED" "$PYVENV" -c 'from agent.unified.config import load_config; load_config()'
+  )
+
+  configure_setup_service
+  BACKUP="$(mktemp -d /opt/ively/edge-backup.XXXXXX)"
+  services=(ively-agent.service)
+  if systemctl is-active --quiet ively-provision.service; then
+    services+=(ively-provision.service)
+  fi
+  systemctl stop "${services[@]}"
+  if ! mv -T "$EDGE_DIR" "$BACKUP/edge"; then
+    systemctl start "${services[@]}"
+    exit 1
+  fi
+  if ! mv -T "$STAGED" "$EDGE_DIR" || ! systemctl start ively-agent.service ively-provision.service; then
+    systemctl stop ively-agent.service ively-provision.service || true
+    if [ -e "$EDGE_DIR" ]; then
+      mv -T "$EDGE_DIR" "$BACKUP/failed-edge"
+    fi
+    mv -T "$BACKUP/edge" "$EDGE_DIR"
+    systemctl start "${services[@]}"
+    echo "Update failed. Restored previous Edge code." >&2
+    exit 1
+  fi
+  echo "Universal Edge updated. Previous code: $BACKUP/edge"
+  exit 0
+fi
+
+apt update -y
+apt install -y curl python3 python3-pip python3-venv ffmpeg jq avahi-daemon
+
 python3 -m venv /opt/ively/venv
-/opt/ively/venv/bin/pip install --upgrade pip
-/opt/ively/venv/bin/pip install -r requirements.txt
+"$PYVENV" -m pip install -r "$STAGED/requirements.txt"
 
+mv -T "$STAGED" "$EDGE_DIR"
+cd "$EDGE_DIR"
 bash installer/base_install.sh
 
 # Override systemd services to use venv Python
@@ -88,9 +139,7 @@ StandardError=journal
 [Install]
 WantedBy=multi-user.target
 EOF
-systemctl daemon-reload
-
-systemctl daemon-reload
+configure_setup_service
 bash /opt/ively/edge/installer/ensure-services-enabled.sh
 systemctl start ively-provision
 

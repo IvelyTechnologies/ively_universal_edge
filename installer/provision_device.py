@@ -221,6 +221,6 @@ restart_stream_services(restart_mediamtx=True, restart_agent=True)
 with open("/opt/ively/.provisioned", "w") as _:
     pass
 
-subprocess.run(["systemctl", "disable", "ively-provision"])
+subprocess.run(["systemctl", "add-wants", "ively-agent.service", "ively-provision.service"], check=True)
 
 print("Provision Complete")
