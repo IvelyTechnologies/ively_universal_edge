@@ -18,9 +18,16 @@ def test_dvr_publisher_uses_hls_aligned_normalized_h264():
     )
 
     assert "-c:v libx264" in command
+    assert "-progress pipe:2" in command
     assert "-g 30" in command
     assert "bframes=0" in command
     assert "repeat-headers=1" in command
+
+
+def test_copy_mode_also_reports_worker_progress():
+    command = dvr.publisher_command("rtsp://input/stream", "rtsp://127.0.0.1:8554/test", {"video_mode": "copy"})
+    assert "-progress pipe:2" in command
+    assert "-c:v copy" in command
 
 
 def test_dvr_urls_are_credential_safe_in_status_output(monkeypatch):
