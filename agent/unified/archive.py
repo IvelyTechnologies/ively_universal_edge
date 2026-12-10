@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 from xml.etree import ElementTree
 
 import requests
@@ -30,9 +31,9 @@ def _xml_text(node: ElementTree.Element, name: str) -> str:
 
 def _request_xml(channel: int, start_time: str, end_time: str, max_results: int) -> bytes:
     root = ElementTree.Element("CMSearchDescription")
-    ElementTree.SubElement(root, "searchID").text = "ively-unified-archive"
+    ElementTree.SubElement(root, "searchID").text = str(uuid4())
     tracks = ElementTree.SubElement(root, "trackList")
-    ElementTree.SubElement(tracks, "trackID").text = str(100 + int(channel))
+    ElementTree.SubElement(tracks, "trackID").text = str(int(channel) * 100 + 1)
     spans = ElementTree.SubElement(root, "timeSpanList")
     span = ElementTree.SubElement(spans, "timeSpan")
     ElementTree.SubElement(span, "startTime").text = _iso_utc(start_time)
@@ -47,6 +48,17 @@ def _request_xml(channel: int, start_time: str, end_time: str, max_results: int)
 def search_recordings(source: dict[str, Any], start_time: str, end_time: str, max_results: int = 32) -> list[dict[str, str]]:
     if source.get("type") != "dvr":
         raise ArchiveSearchError("archive search is available only for DVR sources")
+    try:
+        start = datetime.fromisoformat(start_time.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(end_time.replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as exc:
+        raise ArchiveSearchError("invalid archive timestamp") from exc
+    if start.tzinfo is None or end.tzinfo is None:
+        raise ArchiveSearchError("archive timestamps must include a timezone, for example Z")
+    if end <= start:
+        raise ArchiveSearchError("end_time must be after start_time")
+    if (end - start).total_seconds() > 86400:
+        raise ArchiveSearchError("archive search range cannot exceed 24 hours")
     dvr = source["dvr"]
     username, password = load_credential(dvr["credential_id"])
     url = f"http://{dvr['host']}/ISAPI/ContentMgmt/search"

@@ -41,6 +41,8 @@ def redacted_dvr_urls(dvr: dict) -> list[str]:
 def publisher_command(input_url: str, output_url: str, media: dict) -> str:
     command = [
         "ffmpeg", "-hide_banner", "-loglevel", "repeat+warning",
+        # The shared worker detects stalls from FFmpeg's frame progress on stderr.
+        "-progress", "pipe:2",
         "-rtsp_transport", "tcp", "-rtsp_flags", "prefer_tcp",
         "-timeout", "10000000", "-fflags", "+genpts+discardcorrupt",
         "-err_detect", "ignore_err", "-ec", "guess_mvs+deblock",
