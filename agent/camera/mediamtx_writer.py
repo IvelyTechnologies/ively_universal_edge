@@ -307,6 +307,7 @@ def _rtsp_low_url_candidates(
     manufacturer_override: Optional[str] = None,
     channel: str = "1",
     probe: Optional[bool] = None,
+    input_profile: Optional[str] = None,
 ) -> list[str]:
     """
     Return the selected RTSP URL for the configured input stream.
@@ -328,7 +329,9 @@ def _rtsp_low_url_candidates(
         "channel": channel,
         "profile": "2",
     }
-    selected_profile = _selected_rtsp_stream_profile(manufacturer)
+    selected_profile = input_profile or _selected_rtsp_stream_profile(manufacturer)
+    if selected_profile not in ("main", "sub"):
+        raise ValueError(f"Invalid RTSP input profile for channel {channel}; use main or sub")
     fmts = (main_fmt,) if selected_profile == "main" else (sub_fmt,)
     urls: list[str] = []
     for fmt in fmts:
@@ -904,6 +907,9 @@ def generate_worker_configs(
     for c in sorted(cams, key=_cam_sort_key):
         model = c.get("model", "")
         rtsp_host = _rtsp_host_for_cam(c)
+        channel_profiles = c.get("rtsp_profiles_by_channel", {})
+        if not isinstance(channel_profiles, dict):
+            raise ValueError("rtsp_profiles_by_channel must be an object")
 
         selected_channels = c.get("selected_channels")
         if selected_channels:
@@ -926,6 +932,7 @@ def generate_worker_configs(
                     password,
                     manufacturer_override,
                     channel=str(ch),
+                    input_profile=channel_profiles.get(str(ch)),
                 )
             ffmpeg_cmds = [
                 _ffmpeg_transcode_publish_command(
