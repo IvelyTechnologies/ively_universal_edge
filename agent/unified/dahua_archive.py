@@ -1,6 +1,7 @@
 """Internal Dahua recording search. This module does not expose a playback API."""
 
 from datetime import datetime
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
@@ -49,6 +50,9 @@ def search_dahua_recordings(source, start_time, end_time, max_results=32):
     object_id = None
 
     def request(params):
+        # Some Dahua recorders require %20 in search timestamps.
+        if params.get("action") == "findFile":
+            params = urlencode(params, quote_via=quote)
         response = session.get(url, params=params, timeout=20)
         response.raise_for_status()
         return _fields(response.text)
@@ -73,12 +77,25 @@ def search_dahua_recordings(source, start_time, end_time, max_results=32):
             results = []
             for index in range(found):
                 prefix = f"items[{index}]."
-                start_value = datetime.strptime(fields[prefix + "StartTime"], "%Y-%m-%d %H:%M:%S")
-                end_value = datetime.strptime(fields[prefix + "EndTime"], "%Y-%m-%d %H:%M:%S")
+                start_value = datetime.strptime(
+                    fields[prefix + "StartTime"], "%Y-%m-%d %H:%M:%S"
+                ).replace(tzinfo=zone)
+                end_value = datetime.strptime(
+                    fields[prefix + "EndTime"], "%Y-%m-%d %H:%M:%S"
+                ).replace(tzinfo=zone)
+                clip_start, clip_end = start_value.timestamp(), end_value.timestamp()
+                if clip_end <= clip_start:
+                    raise ValueError("invalid recording duration")
+                if clip_end <= start.timestamp() or clip_start >= end.timestamp():
+                    continue
                 results.append({
-                    "start_time": start_value.replace(tzinfo=zone).isoformat(),
-                    "end_time": end_value.replace(tzinfo=zone).isoformat(),
+                    "start_time": start_value.isoformat(),
+                    "end_time": end_value.isoformat(),
                 })
+            if found and not results:
+                raise ArchiveSearchError(
+                    "recorder returned only clips outside the requested range; verify recorder clock and timezone"
+                )
             return results
         except (KeyError, ValueError) as exc:
             raise ArchiveSearchError("recorder returned an invalid archive response") from exc
