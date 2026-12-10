@@ -18,17 +18,27 @@ other camera streams.
 
 ## 1. Install Unified Edge
 
-On a fresh Mini PC, clone the Unified repository and run the venv installer:
+Download and extract the Universal Edge repository, open a terminal inside
+the extracted folder, and run:
 
 ```bash
-git clone https://github.com/IvelyTechnologies/ively_universal_edge.git
-cd ively_universal_edge
 sudo bash installer/install-with-venv.sh
 ```
 
-The installer intentionally refuses to overwrite an existing normal Edge
-checkout. That is expected on a live NVR device; perform migration during a
-maintenance window instead of replacing a working system unexpectedly.
+The same command updates an existing Universal Edge installed with the Edge
+virtual environment. It uses the extracted files, saves a copy of the previous
+application, preserves site configuration and systemd settings, and restarts the
+agent and provision service. The agent starts the setup service on boot and on manual starts. The agent restart briefly interrupts
+live video. The shared MediaMTX process stays running during application updates.
+
+An older NVR-only installation or an active standalone analog DVR service needs
+a combined-site migration before using this update workflow.
+
+For fresh setup, if the cloud requires a provisioning token, set
+`IVELY_API_TOKEN` in the root-owned file `/opt/ively/agent/provision.env`
+(mode `0600`), then restart `ively-provision.service`. Use a valid
+provisioning token issued for the site. Existing sites can manage camera
+sources from `/sources` using their local configuration.
 
 ## 2. Create `sources.json`
 

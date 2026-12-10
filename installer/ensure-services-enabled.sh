@@ -29,8 +29,8 @@ if [ -f /etc/wireguard/wg0.conf ]; then
 fi
 
 if [ -f "$PROVISIONED" ]; then
-  # Provisioned device: agent + mediamtx + VPN; no provision UI on boot
-  systemctl disable ively-provision.service 2>/dev/null || true
+  # The agent pulls in the setup UI on boot and on manual starts.
+  systemctl add-wants ively-agent.service ively-provision.service
   echo "Enabled for boot: mediamtx, ively-agent (device provisioned)"
 else
   # Fresh install: provision UI for setup; streaming stack also enabled (idle until configured)
