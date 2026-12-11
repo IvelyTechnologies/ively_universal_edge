@@ -8,6 +8,7 @@ import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from agent.config import AGENT_DIR, HLS_SEGMENT_DURATION, load_path_prefix
 
@@ -99,6 +100,15 @@ def _validate_source(raw: dict[str, Any], defaults: dict[str, Any], index: int) 
             "channel": channel,
             "url_templates": list(dvr.get("url_templates") or []),
         }
+        if dvr.get("archive_timezone") is not None:
+            zone = dvr["archive_timezone"]
+            if not isinstance(zone, str):
+                raise SourceConfigError("archive_timezone must be an IANA timezone")
+            try:
+                ZoneInfo(zone)
+            except (ValueError, ZoneInfoNotFoundError) as exc:
+                raise SourceConfigError("archive_timezone must be an IANA timezone") from exc
+            result["dvr"]["archive_timezone"] = zone
     elif source_type == "rtsp":
         url = str(raw.get("url") or "").strip()
         if not url.startswith("rtsp://"):

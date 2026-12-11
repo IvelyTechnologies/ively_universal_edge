@@ -1,5 +1,20 @@
 # Unified Edge Installation
 
+## Dahua recorder playback
+
+Set `dvr.archive_timezone` to the recorder's IANA timezone on each Dahua
+source that provides archive access (for example, `Asia/Kolkata`). Configure
+the same private `IVELY_ARCHIVE_TOKEN` on the Edge agent and backend service.
+Keep the Edge archive routes on the private WireGuard network. The backend
+checks Recorded Videos permission and the camera's site and device assignment.
+
+Open **Recorder playback** in the customer dashboard's **Recorded Videos**
+page. The form labels the browser timezone and sends UTC timestamps. The Edge
+converts them to recorder local time. Searches cover up to 24 hours. Each
+preview covers up to five minutes and buffers in the browser before playing.
+For staging, compare a known recording interval in the dashboard with the
+video clock on the recorder.
+
 Unified Edge runs NVR, analog DVR, and direct RTSP publishers under one
 `ively-agent` service and one MediaMTX configuration owner. The service manager
 starts one independent FFmpeg publisher for every selected NVR camera or DVR
