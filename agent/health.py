@@ -14,6 +14,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 app = FastAPI()
 
+from agent.unified.archive_api import router as dahua_archive_router
+
+app.include_router(dahua_archive_router)
+
 # Remote diagnostics (imported from commands module)
 try:
     from agent.commands import run_diagnostics, DIAGNOSTIC_COMMANDS
