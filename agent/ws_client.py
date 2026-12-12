@@ -108,6 +108,16 @@ def _camera_streams() -> list[dict]:
         return []
 
 
+def _camera_inventory() -> list[dict]:
+    """STQC camera inventory (hardware metadata + default-credential warning)."""
+    try:
+        from agent.camera.inventory import build_camera_inventory
+
+        return build_camera_inventory()
+    except Exception:
+        return []
+
+
 def build_heartbeat_payload() -> dict:
     """Build full heartbeat JSON for cloud."""
     heartbeat = {
@@ -120,11 +130,15 @@ def build_heartbeat_payload() -> dict:
 
     streams = _camera_streams()
     summary = _camera_summary()
+    inventory = _camera_inventory()
     cameras_payload: dict = {}
     if summary:
         cameras_payload.update(summary)
     if streams:
         cameras_payload["streams"] = streams
+    if inventory:
+        # Additive optional field — older backends ignore unknown keys.
+        cameras_payload["inventory"] = inventory
     if cameras_payload:
         heartbeat["cameras"] = cameras_payload
     return heartbeat

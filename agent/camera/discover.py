@@ -3,6 +3,7 @@
 import json
 import os
 
+from agent.camera.inventory import sync_inventory_metadata
 from agent.camera.onvif_scan import scan
 from agent.camera.pipeline import apply_camera_config
 from agent.camera.worker_reload import notify_worker_reload, reload_workers
@@ -21,6 +22,9 @@ def run(worker_manager=None, reload_workers_after: bool = True):
     This prevents the watchdog's periodic re-discovery from wiping out
     manually-configured camera entries.
 
+    On both paths, runs a non-destructive inventory metadata sync (make/model/
+    firmware/serial) so periodic rediscovery keeps STQC hardware fields fresh.
+
     After MediaMTX config is written, reloads FFmpeg workers so paths are
     published (in-process when worker_manager is passed, else HTTP notify).
     """
@@ -30,6 +34,11 @@ def run(worker_manager=None, reload_workers_after: bool = True):
             with open(cams_path, encoding="utf-8") as f:
                 cams = json.load(f)
             if cams:
+                # Periodic inventory sync: enrich hardware metadata in place.
+                try:
+                    sync_inventory_metadata(cams, cams_path=cams_path, persist=True)
+                except Exception as enrich_err:
+                    print(f"Inventory metadata sync skipped: {enrich_err}")
                 print("Configured", len(cams), "cameras (from cams.json)")
                 if reload_workers_after:
                     _reload_workers(worker_manager)
@@ -45,6 +54,10 @@ def run(worker_manager=None, reload_workers_after: bool = True):
         os.makedirs(os.path.dirname(cams_path), exist_ok=True)
         with open(cams_path, "w", encoding="utf-8") as f:
             json.dump(cams, f, indent=2)
+        try:
+            sync_inventory_metadata(cams, cams_path=cams_path, persist=True)
+        except Exception as enrich_err:
+            print(f"Inventory metadata sync skipped: {enrich_err}")
     print("Configured", len(cams), "cameras (from ONVIF scan)")
     if reload_workers_after:
         _reload_workers(worker_manager)
