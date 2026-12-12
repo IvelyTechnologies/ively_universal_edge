@@ -17,11 +17,65 @@ if str(EDGE_DIR) not in sys.path:
     sys.path.insert(0, str(EDGE_DIR))
 
 import agent.camera.onvif_scan as onvif_scan
+from agent.cloud_url import CloudURLError, check_cloud_url_reachable, parse_and_validate_cloud_url
+from agent.preflight import run_preflight
 
 AGENT_DIR = Path(os.environ.get("IVELY_AGENT_DIR", "/opt/ively/agent"))
 PROVISIONED_MARKER = Path(os.environ.get("IVELY_PROVISIONED_MARKER", "/opt/ively/.provisioned"))
 MEDIAMTX_CONFIG = Path(os.environ.get("IVELY_MEDIAMTX_CONFIG", "/opt/ively/mediamtx/mediamtx.yml"))
 AGENT_HTTP_PORT = int(os.environ.get("IVELY_AGENT_HTTP_PORT", "8080"))
+CLOUD_URL_REACHABILITY_TIMEOUT = float(os.environ.get("IVELY_CLOUD_URL_TIMEOUT", "5"))
+
+
+def _validate_cloud_url_input(raw: str, *, check_reachability: bool = True) -> tuple[str, str | None]:
+    """
+    Validate cloud URL for the setup form.
+
+    Returns (normalized_raw_or_host_header, error_message).
+    On success error_message is None and the first value is suitable to pass
+    through to provision_device.py (scheme-preserving raw when provided).
+    """
+    try:
+        parsed = parse_and_validate_cloud_url(raw)
+    except CloudURLError as exc:
+        return "", str(exc)
+
+    if check_reachability:
+        reach = check_cloud_url_reachable(parsed, timeout=CLOUD_URL_REACHABILITY_TIMEOUT)
+        if not reach.ok:
+            return "", (
+                f"Cloud URL looks valid but is unreachable ({reach.error}). "
+                f"Probed {reach.url}. Check network, DNS, and the URL, then try again."
+            )
+    return parsed.raw if "://" in (raw or "").strip() else parsed.host_header, None
+
+
+def _error_html(title: str, message: str) -> HTMLResponse:
+    body = f"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{title} — Ively SmartEye</title>
+  <style>{_styles()}</style>
+</head>
+<body>
+  <main class="page">
+    <div class="logo">
+      <h1>Ively SmartEye™</h1>
+      <p>Edge device setup</p>
+    </div>
+    <div class="card">
+      <h2>{title}</h2>
+      <p>{message}</p>
+      <p style="margin-top:1.25rem"><a class="btn" href="/setup">Back to setup</a></p>
+    </div>
+  </main>
+</body>
+</html>
+"""
+    return HTMLResponse(body, status_code=400)
 
 
 def _unified_config_path() -> Path:
@@ -693,7 +747,8 @@ def _setup_form_html() -> str:
         <input type="hidden" name="site_id" id="f_site_id" value="">
         <div class="field">
           <label for="cloud_url">Cloud URL</label>
-          <input id="cloud_url" name="cloud_url" type="text" placeholder="https://api.ivelytech.com or IP" value="209.74.93.16" required autocomplete="off">
+          <input id="cloud_url" name="cloud_url" type="text" placeholder="https://cloud.example.com or 209.74.93.16" value="209.74.93.16" required autocomplete="off">
+          <p class="hint" style="margin-top:0.35rem;color:var(--text-muted);font-size:0.85rem">http(s) URL or host/IP. Scheme must be http/https when provided; reachability is checked before provisioning.</p>
         </div>
         <div class="field">
           <label for="provision_key">Edge provision key <span class="optional">(required when cloud enforces SEC-03)</span></label>
@@ -1103,6 +1158,36 @@ def show_setup():
     return _setup_form_html()
 
 
+@app.get("/api/preflight")
+def api_preflight(cloud_url: str = "", require_reachable: bool = True):
+    """Structured edge readiness report for installers (pass/warn/fail)."""
+    report = run_preflight(
+        cloud_url=cloud_url or None,
+        require_cloud_reachable=require_reachable,
+        require_wireguard=False,
+        require_mediamtx=True,
+    )
+    status = 200 if report.get("ok") else 503
+    return JSONResponse(report, status_code=status)
+
+
+@app.post("/api/validate-cloud-url")
+def api_validate_cloud_url(payload: dict = Body(...)):
+    """Validate scheme/host and optionally probe cloud reachability."""
+    raw = str((payload or {}).get("cloud_url") or "")
+    check_reach = bool((payload or {}).get("check_reachability", True))
+    normalized, err = _validate_cloud_url_input(raw, check_reachability=check_reach)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    parsed = parse_and_validate_cloud_url(raw)
+    return {
+        "ok": True,
+        "cloud_url": normalized,
+        "scheme": parsed.scheme,
+        "host": parsed.host_header,
+    }
+
+
 @app.post("/setup", response_class=HTMLResponse)
 def setup_step1_discover(
     ndvr_ip: str = Form(""),
@@ -1115,11 +1200,15 @@ def setup_step1_discover(
     customer_id: str = Form(""),
     site_id: str = Form(""),
 ):
+    normalized, err = _validate_cloud_url_input(cloud_url, check_reachability=True)
+    if err:
+        return _error_html("Invalid cloud URL", err)
+
     # Run the fast parallel discovery
     cams = onvif_scan.scan(target_ip=ndvr_ip.strip() or None, user=user.strip(), passwd=pwd.strip())
     
     return _camera_selection_html(
-        cams, user, pwd, manufacturer, customer, site, cloud_url, customer_id, site_id
+        cams, user, pwd, manufacturer, customer, site, normalized, customer_id, site_id
     )
 
 @app.post("/finalize_setup", response_class=HTMLResponse)
@@ -1137,6 +1226,12 @@ async def finalize_setup(request: Request):
     site_id = form.get("site_id", "")
     cams_json_str = form.get("cams_json", "[]")
     manual_cams_raw = form.get("manual_cams", "")
+
+    normalized_cloud, cloud_err = _validate_cloud_url_input(
+        str(cloud_url or ""), check_reachability=True
+    )
+    if cloud_err:
+        return _error_html("Invalid cloud URL", cloud_err)
     
     selected_cams = form.getlist("selected_cams")
     
@@ -1192,9 +1287,9 @@ async def finalize_setup(request: Request):
             manufacturer,
             customer.strip() or "customer",
             site.strip() or "site",
-            cloud_url.strip() or "cloud.ively.ai",
-            customer_id.strip(),
-            site_id.strip(),
+            normalized_cloud or "cloud.ively.ai",
+            str(customer_id).strip(),
+            str(site_id).strip(),
         ],
         cwd=edge_dir,
         env=env,

@@ -5,6 +5,7 @@ import sys
 
 import requests
 
+from agent.cloud_url import CloudURLError, parse_and_validate_cloud_url
 from agent.security.vault import encrypt
 from agent.wireguard.keys import get_or_create_keypair
 from agent.wireguard.client import provision_tunnel
@@ -18,8 +19,14 @@ cloud_url = (sys.argv[6] if len(sys.argv) > 6 else "cloud.ively.ai").strip()
 customer_id = sys.argv[7] if len(sys.argv) > 7 else ""
 site_id = sys.argv[8] if len(sys.argv) > 8 else ""
 
-# Strip protocol so we can use https for API and wss for WebSocket
-cloud_host = cloud_url.replace("https://", "").replace("http://", "").strip("/")
+try:
+    _cloud = parse_and_validate_cloud_url(cloud_url)
+except CloudURLError as exc:
+    print(f"ERROR: invalid cloud URL {cloud_url!r}: {exc}")
+    sys.exit(1)
+
+# Host only so the agent can build https:// and wss:// URLs
+cloud_host = _cloud.host_header
 
 # ---------------------------------------------------------------------------
 # 1. Generate WireGuard key pair (before registration so we can send public key)
