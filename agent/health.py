@@ -348,9 +348,20 @@ def health():
     if vpn is not None:
         result["vpn"] = "connected" if vpn.get("interface_up") else "disconnected"
         result["vpn_ip"] = vpn.get("vpn_ip")
-    # Camera worker summary
+    # Camera worker summary + STQC inventory (additive)
+    cameras_payload = {}
     if _worker_manager is not None:
-        result["cameras"] = _worker_manager.get_summary()
+        cameras_payload.update(_worker_manager.get_summary() or {})
+    try:
+        from agent.camera.inventory import build_camera_inventory
+
+        inventory = build_camera_inventory()
+        if inventory:
+            cameras_payload["inventory"] = inventory
+    except Exception:
+        pass
+    if cameras_payload:
+        result["cameras"] = cameras_payload
     return result
 
 
