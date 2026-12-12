@@ -18,6 +18,8 @@ PROVISIONED_MARKER = Path(os.environ.get("IVELY_PROVISIONED_MARKER", "/opt/ively
 RECORDINGS_DIR = Path("/recordings")
 LOCAL_BUFFER_DIR = RECORDINGS_DIR / "buffer"
 METRICS_DB_PATH = AGENT_DIR / "metrics.db"
+# Offline event/alert/clip-metadata spool (store-and-forward when cloud WS is down).
+SPOOL_DB_PATH = Path(os.environ.get("IVELY_SPOOL_DB", str(AGENT_DIR / "event_spool.db")))
 SITE_CONFIG_PATH = AGENT_DIR / "site.json"
 VAULT_PATH = AGENT_DIR / "camera.vault"
 MANUFACTURER_OVERRIDE_PATH = AGENT_DIR / "camera.manufacturer"
@@ -147,6 +149,16 @@ METRICS_INTERVAL_SEC = int(os.environ.get("IVELY_METRICS_INTERVAL", "30"))
 LOCAL_BUFFER_HOURS = int(os.environ.get("IVELY_BUFFER_HOURS", "24"))
 LOCAL_BUFFER_SEGMENT_SEC = 60  # each segment is 60 seconds
 LOCAL_BUFFER_MAX_DISK_PERCENT = float(os.environ.get("IVELY_BUFFER_MAX_DISK", "80.0"))
+
+# ---------------------------------------------------------------------------
+# Offline event/alert/clip-metadata spool (bounded SQLite store-and-forward)
+# ---------------------------------------------------------------------------
+# Max queued items (oldest-first eviction when exceeded).
+SPOOL_MAX_ENTRIES = int(os.environ.get("IVELY_SPOOL_MAX_ENTRIES", "5000"))
+# Soft cap on total payload bytes stored (oldest-first eviction when exceeded).
+SPOOL_MAX_BYTES = int(os.environ.get("IVELY_SPOOL_MAX_BYTES", str(32 * 1024 * 1024)))
+# How many items to attempt per reconnect/flush pass.
+SPOOL_FLUSH_BATCH = int(os.environ.get("IVELY_SPOOL_FLUSH_BATCH", "50"))
 
 # ---------------------------------------------------------------------------
 # HLS (MediaMTX + browser player) — mobile-safe live with ~30s end-user latency.
